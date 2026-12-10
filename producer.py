@@ -12,7 +12,7 @@ try:
         okuyucu = csv.reader(dosya)
         next(okuyucu)  # Sütun başlıklarını geç
 
-        for satir in islice(okuyucu, 5):
+        for satir in islice(okuyucu, 1348, 1418):
             zaman, sicaklik, nem, isik, co2 = satir[1:6]
             mesaj = {
                 "event_time": zaman,

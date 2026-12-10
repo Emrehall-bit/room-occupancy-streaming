@@ -1,3 +1,6 @@
+import os
+
+import psycopg2
 from pyspark.ml import PipelineModel
 from pyspark.ml.functions import vector_to_array
 from pyspark.sql import SparkSession
@@ -42,6 +45,82 @@ tahminler = model.transform(olcumler).select(
     vector_to_array(col("probability"))[1].alias("occupied_probability"),
 )
 
+
+def postgres_batch(batch_df, batch_id):
+    """Write one micro-batch idempotently; Kafka offset is unique for one partition."""
+    rows = batch_df.select(
+        "offset",
+        "event_time",
+        "temperature",
+        "humidity",
+        "light",
+        "co2",
+        "occupancy_prediction",
+        "occupied_probability",
+    ).collect()
+    if not rows:
+        return
+
+    connection = psycopg2.connect(
+        host=os.environ["OCCUPANCY_DB_HOST"],
+        port=os.environ["OCCUPANCY_DB_PORT"],
+        dbname=os.environ["OCCUPANCY_DB_NAME"],
+        user=os.environ["OCCUPANCY_DB_USER"],
+        password=os.environ["OCCUPANCY_DB_PASSWORD"],
+    )
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS occupancy_predictions (
+                        kafka_offset BIGINT PRIMARY KEY,
+                        event_time TEXT NOT NULL,
+                        temperature DOUBLE PRECISION,
+                        humidity DOUBLE PRECISION,
+                        light DOUBLE PRECISION,
+                        co2 DOUBLE PRECISION,
+                        occupancy_prediction INTEGER NOT NULL,
+                        occupied_probability DOUBLE PRECISION NOT NULL,
+                        processed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """
+                )
+                cursor.executemany(
+                    """
+                    INSERT INTO occupancy_predictions (
+                        kafka_offset, event_time, temperature, humidity, light, co2,
+                        occupancy_prediction, occupied_probability
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (kafka_offset) DO NOTHING
+                    """,
+                    [
+                        (
+                            row["offset"],
+                            row["event_time"],
+                            row["temperature"],
+                            row["humidity"],
+                            row["light"],
+                            row["co2"],
+                            row["occupancy_prediction"],
+                            row["occupied_probability"],
+                        )
+                        for row in rows
+                    ],
+                )
+    finally:
+        connection.close()
+
+
+postgres_akis = (
+    tahminler.writeStream
+    .foreachBatch(postgres_batch)
+    .outputMode("append")
+    .option("checkpointLocation", "output/checkpoints/postgres_predictions")
+    .trigger(processingTime="2 seconds")
+    .start()
+)
+
 akis = (
     tahminler.writeStream
     .format("csv")
@@ -54,4 +133,5 @@ akis = (
 )
 
 akis.awaitTermination()
+postgres_akis.awaitTermination()
 spark.stop()

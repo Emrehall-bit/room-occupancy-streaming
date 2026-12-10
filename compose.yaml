@@ -20,6 +20,22 @@ services:
     volumes:
       - kafka_data:/var/lib/kafka/data
 
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: occupancy
+      POSTGRES_USER: occupancy
+      POSTGRES_PASSWORD: ${OCCUPANCY_DB_PASSWORD:?OCCUPANCY_DB_PASSWORD must be set in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+
   spark:
     image: oda-doluluk-spark:3.5.5
     build:
@@ -27,9 +43,19 @@ services:
       dockerfile: Dockerfile.spark
     profiles: ["tools"]
     working_dir: /app
+    environment:
+      OCCUPANCY_DB_HOST: postgres
+      OCCUPANCY_DB_PORT: "5432"
+      OCCUPANCY_DB_NAME: occupancy
+      OCCUPANCY_DB_USER: occupancy
+      OCCUPANCY_DB_PASSWORD: ${OCCUPANCY_DB_PASSWORD:?OCCUPANCY_DB_PASSWORD must be set in .env}
+    ports:
+      - "127.0.0.1:4040:4040"
     volumes:
       - ".:/app"
     entrypoint: ["/opt/spark/bin/spark-submit"]
 
 volumes:
   kafka_data:
+  postgres_data:
+  grafana_data:
