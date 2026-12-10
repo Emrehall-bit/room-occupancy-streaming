@@ -1,64 +1,180 @@
 # Canlı Oda Doluluğu Tespiti
 
-Veri Analitiği dönem projesi. Python, sensör ölçümlerini Kafka’ya
-gönderir. Spark MLlib, gelen ölçümlerden odanın dolu olup olmadığını
-tahmin eder. Streamlit paneli sonuçları canlı gösterir.
+Bu proje sensör ölçümlerini Kafka üzerinden alır, Spark MLlib ile oda doluluğunu tahmin eder, sonuçları PostgreSQL’e yazar ve Grafana ile görselleştirir.
 
-## Veri seti
+Akış:
 
-[UCI Occupancy Detection](https://archive.ics.uci.edu/dataset/357/occupancy+detection)
-arşivini indirip proje kökündeki `data/` klasörüne çıkar.
-
-- `datatraining.txt` — model eğitimi
-- `datatest.txt` ve `datatest2.txt` — model değerlendirmesi
-
-
-
-
-## Windows'ta çalıştırma
-
-Docker Desktop'ı başlat. Aşağıdaki komutları proje klasöründe PowerShell ile çalıştır. Veri dosyaları `data/` klasöründe olmalı.
-
-### 1. Kafka'yı başlat
-
-```powershell
-docker compose up -d kafka
+```text
+Kafka → Spark MLlib → PostgreSQL → Grafana
 ```
 
-Kafka açıldıktan sonra sensör mesajları için topic oluştur:
+Streamlit paneli de Spark’ın CSV çıktısından canlı tahmin özetini gösterir.
 
-```powershell
-docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic occupancy.readings --partitions 1 --replication-factor 1
+## Gereksinimler
+
+- Windows 10/11
+- Docker Desktop (Linux containers ve Compose açık)
+- Python 3
+- Git
+
+## Windows’ta sıfırdan kurulum
+
+> Aşağıdaki komutları proje kökünde PowerShell ile çalıştırın.
+
+### 1. Veriyi hazırlayın
+
+UCI Occupancy Detection veri setini [UCI arşivinden](https://archive.ics.uci.edu/dataset/357/occupancy+detection) indirin ve dosyaları `data/` klasörüne koyun:
+
+```text
+data/datatraining.txt
+data/datatest.txt
+data/datatest2.txt
 ```
 
-### 2. Python ortamını hazırla ve modeli eğit
+`data/` ve eğitilmiş `models/` klasörü Git tarafından yok sayılır.
+
+### 2. PostgreSQL parolasını ayarlayın
+
+Proje kökünde Git’e eklenmeyen `.env` dosyasını oluşturun:
+
+```env
+OCCUPANCY_DB_PASSWORD=<yerel PostgreSQL parolanız>
+```
+
+Değişken adı tam olarak `OCCUPANCY_DB_PASSWORD` olmalıdır. `.gitignore` içindeki `.env` ve `.env.*` kuralları bu dosyayı Git dışında tutar. Gerçek parolayı README’ye, Compose dosyasına veya terminal çıktısına yazmayın.
+
+### 3. Servisleri başlatın
+
+```powershell
+docker compose up -d kafka postgres grafana
+```
+
+Kafka topic’ini tek partition olarak oluşturun:
+
+```powershell
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh `
+  --bootstrap-server localhost:9092 `
+  --create --if-not-exists `
+  --topic occupancy.readings `
+  --partitions 1 --replication-factor 1
+```
+
+### 4. Python ortamını ve Spark imajını hazırlayın
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install kafka-python==2.2.10 streamlit
+docker compose build spark
+```
+
+Modeli eğitin. Bu komut kayıtlı modeli `models/occupancy` altına yazar:
+
+```powershell
 docker compose run --build --rm spark --master "local[2]" train_model.py
 ```
 
-Eğitim sonunda iki test dosyası için F1 skoru yazdırılır. Model `models/occupancy` klasörüne kaydedilir.
+### 5. Grafana PostgreSQL veri kaynağını ekleyin
 
-### 3. Canlı demoyu çalıştır
+Tarayıcıda [http://localhost:3001](http://localhost:3001) adresini açın ve Grafana’da **Connections → Data sources → Add data source → PostgreSQL** yolunu izleyin.
 
-**Birinci terminalde** Spark tahmin akışını başlat ve açık bırak:
+Bağlantı alanları:
 
-```powershell
-docker compose run --rm spark --master "local[2]" --conf spark.jars.ivy=/tmp/ivy --repositories https://repo.maven.apache.org/maven2 --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.5 spark_read.py
+```text
+Host:     postgres:5432
+Database: occupancy
+User:     occupancy
+Password: .env içindeki OCCUPANCY_DB_PASSWORD değeri
+SSL mode: disable
 ```
 
-**İkinci terminalde** paneli başlat:
+**Save & test** sonucunda `Database Connection OK` görülmelidir.
+
+### 6. Spark tahmin akışını başlatın
+
+İlk PowerShell terminalinde komutu çalıştırın ve terminali açık bırakın:
+
+```powershell
+docker compose run --service-ports --rm spark `
+  --master "local[2]" `
+  --conf spark.jars.ivy=/tmp/ivy `
+  --repositories https://repo.maven.apache.org/maven2 `
+  --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.5 `
+  spark_read.py
+```
+
+Spark UI’ı [http://localhost:4040](http://localhost:4040) adresinde açabilirsiniz. UI, Spark konteyneri çalıştığı sürece erişilebilir.
+
+Spark tahminleri `output/predictions/` altına CSV olarak ve PostgreSQL’de `occupancy_predictions` tablosuna yazılır. PostgreSQL için ayrı checkpoint `output/checkpoints/postgres_predictions` kullanılır. Kafka topic’i tek partition olduğu için `kafka_offset` benzersiz anahtardır; yeniden işlenen offset’ler çift yazılmaz.
+
+### 7. İsteğe bağlı Streamlit panelini açın
+
+İkinci PowerShell terminalinde:
 
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run .\dashboard.py
 ```
 
-Tarayıcıda [localhost:8501](http://localhost:8501) adresini aç. **Üçüncü terminalde** beş sensör ölçümü gönder:
+Panel [http://localhost:8501](http://localhost:8501) adresinde açılır.
+
+### 8. 70 kayıtlık demoyu çalıştırın
+
+Spark akışı çalışırken üçüncü PowerShell terminalinde:
 
 ```powershell
 .\.venv\Scripts\python.exe .\producer.py
 ```
 
-Panelde **İşlenen ölçüm** sayacı sayfayı elle yenilemeden 5 artar. Panel son doluluk tahminini, dolu olasılığını ve son ölçümlerin grafiğini gösterir.
+`producer.py`, `data/datatest2.txt` dosyasındaki 1348–1417 indeks aralığından 70 ölçümü `occupancy.readings` topic’ine gönderir. Kafka offset’leri producer çıktısında görünür; parola hiçbir çıktıda gösterilmez.
+
+PostgreSQL’e yazılan kayıtları kontrol etmek için:
+
+```powershell
+docker compose exec postgres psql -U occupancy -d occupancy -c `
+  "SELECT COUNT(*) AS prediction_count, MIN(kafka_offset), MAX(kafka_offset) FROM occupancy_predictions;"
+```
+
+## Grafana Explore sorguları
+
+Grafana **Explore** ekranında PostgreSQL veri kaynağını seçip ilk sorgu olarak şunu çalıştırın:
+
+```sql
+SELECT
+  processed_at AS "time",
+  occupancy_prediction,
+  occupied_probability,
+  temperature,
+  humidity,
+  light,
+  co2,
+  kafka_offset
+FROM occupancy_predictions
+WHERE $__timeFilter(processed_at)
+ORDER BY processed_at;
+```
+
+Doluluk geçişlerini görmek için:
+
+```sql
+SELECT
+  processed_at AS "time",
+  CASE WHEN occupancy_prediction = 1 THEN 'Dolu' ELSE 'Boş' END AS durum,
+  occupied_probability,
+  kafka_offset
+FROM occupancy_predictions
+WHERE $__timeFilter(processed_at)
+ORDER BY processed_at;
+```
+
+## Doğrulanan demo sonucu
+
+Test edilen son sürümde Grafana’daki tahmin sayacı 100’den 170’e çıktı, 70 yeni Kafka ölçümü PostgreSQL’e yazıldı ve doluluk durumunda `Boş → Dolu → Boş` geçişi görüldü.
+
+## Durdurma
+
+Servisleri durdurmak için:
+
+```powershell
+docker compose stop
+```
+
+Bu komut volume’ları silmez. `docker compose down -v` kullanmayın; bu proje verilerini ve Grafana/PostgreSQL volume’larını kaldırır.
