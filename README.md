@@ -35,7 +35,13 @@ data/datatest2.txt
 
 ### 2. PostgreSQL parolasını ayarlayın
 
-Proje kökünde Git’e eklenmeyen `.env` dosyasını oluşturun:
+Örnek ortam dosyasını kopyalayarak proje kökünde yerel `.env` dosyasını oluşturun:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+`.env` dosyasını açıp yalnızca yerel PostgreSQL parolanızı girin:
 
 ```env
 OCCUPANCY_DB_PASSWORD=<yerel PostgreSQL parolanız>
@@ -89,7 +95,17 @@ SSL mode: disable
 
 **Save & test** sonucunda `Database Connection OK` görülmelidir.
 
-### 6. Spark tahmin akışını başlatın
+### 6. Grafana dashboard’unu içe aktarın
+
+Teslim paketindeki [`grafana/real-time-room-occupancy.json`](grafana/real-time-room-occupancy.json) dosyası, `Real-Time Room Occupancy` dashboard’unun taşınabilir dışa aktarımıdır. Grafana’da **Dashboards → New → Import dashboard** yolunu açın, JSON dosyasını seçin ve import ekranında PostgreSQL veri kaynağınızı seçin. Dashboard’da şu paneller korunur:
+
+- İşlenen Ölçüm
+- Son Doluluk Tahmini
+- Dolu olasılığı (%)
+
+JSON, yerel Grafana datasource UID’sine bağlı değildir; başka bir Grafana kurulumuna aktarılırken PostgreSQL veri kaynağı yeniden seçilebilir.
+
+### 7. Spark tahmin akışını başlatın
 
 İlk PowerShell terminalinde komutu çalıştırın ve terminali açık bırakın:
 
@@ -106,7 +122,7 @@ Spark UI’ı [http://localhost:4040](http://localhost:4040) adresinde açabilir
 
 Spark tahminleri `output/predictions/` altına CSV olarak ve PostgreSQL’de `occupancy_predictions` tablosuna yazılır. PostgreSQL için ayrı checkpoint `output/checkpoints/postgres_predictions` kullanılır. Kafka topic’i tek partition olduğu için `kafka_offset` benzersiz anahtardır; yeniden işlenen offset’ler çift yazılmaz.
 
-### 7. İsteğe bağlı Streamlit panelini açın
+### 8. İsteğe bağlı Streamlit panelini açın
 
 İkinci PowerShell terminalinde:
 
@@ -116,7 +132,7 @@ Spark tahminleri `output/predictions/` altına CSV olarak ve PostgreSQL’de `oc
 
 Panel [http://localhost:8501](http://localhost:8501) adresinde açılır.
 
-### 8. 70 kayıtlık demoyu çalıştırın
+### 9. 70 kayıtlık demoyu çalıştırın
 
 Spark akışı çalışırken üçüncü PowerShell terminalinde:
 
